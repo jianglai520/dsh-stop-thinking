@@ -1,0 +1,64 @@
+{
+  "name": "dsh-stop-thinking",
+  "version": "1.0.0",
+  "description": "Stop a running DeepSeek Harness turn on demand: one-click interrupt, an overthinking auto-cutoff, and an optional follow-up that asks for a direct answer.",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "cordis",
+    "interrupt",
+    "stop",
+    "thinking"
+  ],
+  "license": "MIT",
+  "author": "jianglai520",
+  "homepage": "https://github.com/jianglai520/dsh-stop-thinking#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jianglai520/dsh-stop-thinking.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jianglai520/dsh-stop-thinking/issues"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/en.json",
+    "locale/zh.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "check": "node --check client.js && node --check index.js",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-shortcuts",
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-session"
+      ]
+    }
+  }
+}

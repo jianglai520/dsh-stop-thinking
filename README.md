@@ -1,0 +1,142 @@
+# dsh-stop-thinking
+
+Stop a running DeepSeek Harness turn whenever you want — instead of waiting for the model to finish thinking.
+
+A small client-side DSH plugin. No host changes, no patched build, one file of browser code.
+
+```
+┌─────────────────────────────┐
+│ 停止思考                 ✕  │
+│ ● 正在思考 · 42s            │
+│ [      立即停止      ]      │
+│ ☑ 超时自动掐断 [ 90 ] 秒    │
+│ ☑ 停止后追问「直接回答」    │
+│ 快捷键: Shift + Esc         │
+└─────────────────────────────┘
+```
+
+## Why
+
+A turn that runs long is either doing real work or stuck in a reasoning loop. From the outside you cannot tell the difference, and the built-in stop control is a small target you have to aim at. This plugin puts the control where your eyes already are — the right edge of the page — and adds two behaviours that make stopping cheap:
+
+- **One click.** A pill on the right edge, red and pulsing only while the current session is actually thinking. `Shift + Esc` does the same from the keyboard.
+- **Auto-cutoff.** If a single turn passes a threshold you set (default 90s, 10–600s), it stops itself.
+- **Ask for a direct answer.** After stopping, it queues a short follow-up so the next turn answers instead of re-reasoning.
+
+Nothing is sent to a server, and nothing is written outside the session you already have open.
+
+## Install
+
+Inside DSH, ask the agent (or use the plugin manager directly):
+
+```
+plugin_manager install_bundle
+  target: github:jianglai520/dsh-stop-thinking
+```
+
+The manager runs `pnpm add`, records the dependency in your profile, inserts the bundle, and enables it. Then **refresh the page** — the client half loads with the app shell.
+
+Other forms the same command accepts:
+
+| Target | When |
+|---|---|
+| `github:jianglai520/dsh-stop-thinking` | From this repository (no npm account needed) |
+| `dsh-stop-thinking` | From npm, once published |
+| `C:\absolute\path\to\dsh-stop-thinking` | From a clone on disk; the profile links to it, so edits are live after a refresh |
+
+To remove it:
+
+```
+plugin_manager remove_bundle target: dsh-stop-thinking
+```
+
+## Usage
+
+The pill sits on the right edge, vertically centred, and is nearly invisible while the session is idle. It becomes a red pulsing dot with the elapsed seconds the moment a turn starts.
+
+Click it to open the panel:
+
+| Control | Effect |
+|---|---|
+| **立即停止 / Stop now** | `session.cancel()` on the current session. Enabled only while a turn is running. |
+| **超时自动掐断 / Auto-cut** | Stops the turn on its own once it has run this many seconds. Off by default. |
+| **停止后追问「直接回答」 / Ask for a direct answer** | After a successful stop, queues `直接回答，不要展开推理过程。` so the next turn is short. On by default. |
+
+Both switches and the threshold persist in `localStorage` under `dsh.stop-thinking.settings`.
+
+### Which session does it stop?
+
+The session the main view is showing (`retainedBy.mainView > 0`), if it is running. Otherwise the first running session in the sidebar. If nothing is running, the panel says so and does nothing.
+
+### The shortcut
+
+`Shift + Esc` is registered across desktop and web on macOS, Windows and Linux, in the page, editable and terminal regions. It yields to open modals. If it collides with a shortcut you already use, change it in DSH's own shortcut settings — this plugin registers a normal, user-editable command (`stop-thinking.stop`).
+
+## How it works
+
+The bundle is a hand-written `client.js` — no build step, no bundler, no dependencies. DSH snapshots each plugin's client entry and serves it to the browser, so what you read in the file is what runs.
+
+```
+apply(ctx)
+├── ctx.locale.register('stop-thinking', { zh, en })
+├── ctx.effect  → inject <style data-plugin-css="dsh-stop-thinking">
+├── ctx.effect  → subscribe sessions.list + uiSession.sessionStatus + 1s tick
+└── ctx.slots.inject('shell.overlay', () => {
+      ctx.shortcuts.register({ id: 'stop-thinking.stop', … })
+      ctx.slots.register({ name: 'shell.overlay', id: 'stop-thinking' }, Panel)
+      return dispose
+    })
+```
+
+The pieces it relies on:
+
+- **`shell.overlay`** — a root-scoped list slot rendered inside the app frame with `pointer-events: none`. Children opt back in, so the plugin can position itself at the right edge without stealing clicks from the transcript.
+- **`uiSession.sessionStatus`** — `Map<sessionId, { running, … }>`; the only signal needed to know whether something is thinking. `sessions.list` supplies the ordering and `retainedBy`, and both are plain external stores, so the panel re-renders through `useSyncExternalStore`.
+- **`sessions.binding(id).session.cancel()`** — the same call the stop button makes, falling back to `ctx.remote.session.cancel({ sessionId })` when no retained binding exists.
+- **`session.prompt([{ type: 'text', text }], 'queue')`** — the follow-up is queued, not steered, so it never races the abort.
+
+## Compatibility
+
+Built and tested against DSH `0.2.2-rc.1` on Windows, web platform. The plugin injects six client services (`slots`, `sessions`, `uiSession`, `remote`, `locale`, `shortcuts`); in a profile missing any of them it stays inactive rather than throwing.
+
+It touches no host-side API, so it does not care which model or provider the profile uses.
+
+## Development
+
+```bash
+npm run check   # node --check on both halves
+npm run smoke   # 21 headless assertions against a stub Client context
+```
+
+`scripts/smoke.mjs` loads `client.js` under a fake `window.__ModuleLoader__`, applies it to a stub `ctx`, renders both panel branches, and asserts that the stop path calls `cancel()` and then queues the follow-up — no DSH install, no browser.
+
+`index.js` is intentionally empty: a pure UI plugin still needs a host half to appear in the loader.
+
+## Troubleshooting
+
+| Symptom | Cause |
+|---|---|
+| No pill after install | Refresh the page; the client bundle is fetched with the shell. |
+| Pill shows but never turns red | The session status service is missing — check the console for `[stop-thinking]`. |
+| "操作失败" with a code | The stop was rejected; the exact `code: message` is shown in the panel. |
+| Shortcut does nothing | Another binding owns `Shift + Esc`, or a modal is open. |
+
+## 中文说明
+
+一个纯客户端的 DSH 插件：随时随地掐断正在思考的这一轮。
+
+- **一键中断** —— 页面右侧的胶囊，只在当前会话真的在思考时变红呼吸；`Shift + Esc` 同效。
+- **超时自动掐断** —— 单轮超过设定秒数（默认 90s，可调 10–600s）自动 `cancel()`。
+- **停止后追问** —— 中断成功后排队发送一句「直接回答，不要展开推理过程。」。
+
+安装：
+
+```
+plugin_manager install_bundle target: github:jianglai520/dsh-stop-thinking
+```
+
+装完刷新页面即可。插件只用官方客户端 API（`shell.overlay` 槽位 + `session.cancel()` + `session.prompt(..., 'queue')`），不改宿主、不依赖构建，`client.js` 就是最终运行的那份代码。
+
+## License
+
+MIT © 2026 jianglai520
