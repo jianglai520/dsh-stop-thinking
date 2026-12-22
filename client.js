@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
       title: '停止思考',
       settings: '设置',
       collapse: '收起',
-      idle: '当前会话空闲',
+      idle: '当前对话空闲',
       running: '正在思考',
       stop: '立即停止',
       stopping: '正在停止…',
@@ -30,13 +30,18 @@ window.__ModuleLoader__.load({
       stopped: '已请求中断',
       noSession: '没有可中断的会话',
       failed: '操作失败',
+      current: '当前对话',
+      others: '其他正在运行的对话',
+      noOthers: '没有其他正在运行的对话',
+      stopOne: '停',
+      othersBadge: '个对话在思考',
     };
 
     const en = {
       title: 'Stop thinking',
       settings: 'Settings',
       collapse: 'Collapse',
-      idle: 'Session idle',
+      idle: 'Current conversation idle',
       running: 'Thinking',
       stop: 'Stop now',
       stopping: 'Stopping…',
@@ -47,6 +52,11 @@ window.__ModuleLoader__.load({
       stopped: 'Interrupt requested',
       noSession: 'No session to interrupt',
       failed: 'Action failed',
+      current: 'Current conversation',
+      others: 'Other running conversations',
+      noOthers: 'No other conversation is running',
+      stopOne: 'Stop',
+      othersBadge: 'conversations thinking',
     };
 
     const CSS = [
@@ -63,6 +73,9 @@ window.__ModuleLoader__.load({
       '.stp-pill[data-live]{opacity:1;border-color:var(--dsw-alias-state-error,#e5484d)}',
       '.stp-pill[data-live] .stp-ico{background:var(--dsw-alias-state-error,#e5484d);opacity:1;',
       'animation:stp-pulse 1.5s ease-in-out infinite}',
+      '.stp-pill[data-other]{opacity:.95;border-color:var(--dsw-alias-state-warning,#f5a524)}',
+      '.stp-pill[data-other] .stp-ico{background:var(--dsw-alias-state-warning,#f5a524);opacity:.9}',
+      '.stp-pill[data-other] .stp-sec{opacity:.9;color:var(--dsw-alias-state-warning,#f5a524)}',
       '.stp-sec{font-size:9px;line-height:1;opacity:.65;font-variant-numeric:tabular-nums}',
       '@keyframes stp-pulse{0%,100%{opacity:1}50%{opacity:.3}}',
       '@media (prefers-reduced-motion:reduce){.stp-pill[data-live] .stp-ico{animation:none}}',
@@ -76,15 +89,27 @@ window.__ModuleLoader__.load({
       '.stp-x:hover{opacity:1;background:color-mix(in srgb,currentColor 12%,transparent)}',
       '.stp-stat{display:flex;align-items:center;gap:6px;font-size:12px;opacity:.7;',
       'font-variant-numeric:tabular-nums}',
-      '.stp-dot{width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.4;flex:none}',
       '.stp-stat[data-live]{opacity:1}',
+      '.stp-dot{width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.4;flex:none}',
       '.stp-stat[data-live] .stp-dot{background:var(--dsw-alias-state-error,#e5484d);opacity:1}',
+      '.stp-dot[data-live]{background:var(--dsw-alias-state-error,#e5484d);opacity:1}',
+      '.stp-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.stp-time{flex:none;font-variant-numeric:tabular-nums;opacity:.75}',
       '.stp-stop{padding:8px 10px;border-radius:9px;font-family:inherit;font-size:12.5px;font-weight:600;',
       'cursor:pointer;color:var(--dsw-alias-state-error,#e5484d);',
       'border:.5px solid var(--dsw-alias-state-error,#e5484d);',
       'background:color-mix(in srgb,var(--dsw-alias-state-error,#e5484d) 12%,transparent)}',
       '.stp-stop:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-error,#e5484d) 20%,transparent)}',
       '.stp-stop:disabled{opacity:.4;cursor:default;color:inherit;border-color:var(--dsw-alias-border-l3,rgba(128,134,150,.38));background:transparent}',
+      '.stp-sub{font-size:11px;opacity:.5;margin-top:2px}',
+      '.stp-item{display:flex;align-items:center;gap:6px;font-size:12px}',
+      '.stp-item .stp-name{opacity:.9}',
+      '.stp-mini{flex:none;border:.5px solid var(--dsw-alias-border-l3,rgba(128,134,150,.38));',
+      'border-radius:7px;background:transparent;color:inherit;opacity:.75;cursor:pointer;',
+      'font-family:inherit;font-size:11px;padding:2px 7px}',
+      '.stp-mini:hover:not(:disabled){opacity:1;color:var(--dsw-alias-state-error,#e5484d);',
+      'border-color:var(--dsw-alias-state-error,#e5484d)}',
+      '.stp-mini:disabled{opacity:.35;cursor:default}',
       '.stp-row{display:flex;align-items:center;gap:6px;font-size:12px;opacity:.92;cursor:pointer}',
       '.stp-row input[type=checkbox]{margin:0;accent-color:var(--dsw-alias-state-error,#e5484d)}',
       '.stp-num{width:50px;padding:2px 5px;border-radius:6px;font-family:inherit;font-size:12px;color:inherit;',
@@ -158,17 +183,14 @@ window.__ModuleLoader__.load({
     }
 
     /** Required Client services: slot space, session control, status, shortcuts, locale. */
-    const inject = ['slots', 'sessions', 'uiSession', 'uiSession.sessionStatus', 'remote', 'locale', 'shortcuts'];
+    const inject = ['slots', 'sessions', 'uiSession', 'remote', 'locale', 'shortcuts'];
 
     function apply(ctx) {
       const sessions = ctx.sessions;
       const uiSession = ctx.uiSession;
       /**
-       * DSH 0.3.0 split the status table out of the uiSession service into the separate
-       * @deepseek-ai/dsh-client-ui-session-status package, which provides it at the
-       * `uiSession.sessionStatus` path. It is declared in `inject` above, so it is ready
-       * by the time apply() runs; the optional access below only keeps a profile that
-       * lacks that package from taking the whole plugin down.
+       * `sessionStatus` is a plain field of the uiSession service
+       * (`Map<sessionId, { running, … }>`), so it is ready as soon as the service is.
        */
       const sessionStatus = uiSession.sessionStatus;
 
@@ -187,10 +209,15 @@ window.__ModuleLoader__.load({
 
       let settings = loadSettings();
       const store = createStore({
+        /** The conversation the pill speaks for: the one the main view is showing. */
+        sessionId: undefined,
+        title: undefined,
         running: false,
         elapsed: 0,
-        sessionId: undefined,
-        phase: 'idle',
+        /** Every other conversation that is thinking right now. */
+        others: [],
+        /** Conversations with a stop request in flight. */
+        stoppingIds: [],
         note: null,
         error: null,
         settings,
@@ -198,78 +225,171 @@ window.__ModuleLoader__.load({
         tick: 0,
       });
 
-      let runStartedAt = null;
-      let wasRunning = false;
-      let armed = false;
+      /** Per-conversation run clocks: sessionId -> timestamp of that turn's start. */
+      const runStartedAt = new Map();
+      /** Conversations whose auto-cut already fired, so it fires once per run. */
+      const autoArmed = new Set();
+      /** Conversations with a stop request in flight. */
+      const stoppingIds = new Set();
 
-      /** The main view's session when it is running, else any other running session. */
-      function resolveTarget() {
-        const list = sessions.list.getSnapshot() || {};
-        const ids = Array.isArray(list.ids) ? list.ids : [];
-        const byId = list.byId || {};
-        let mainId;
-        for (const id of ids) {
-          const row = byId[id];
-          if (row !== undefined && row !== null && row.retainedBy !== undefined && row.retainedBy !== null && (row.retainedBy.mainView || 0) > 0) {
-            mainId = id;
-            break;
-          }
-        }
-        const status = (sessionStatus && sessionStatus.getSnapshot()) || new Map();
-        const running = (id) => {
-          const entry = status.get(id);
-          return entry !== undefined && entry !== null && entry.running === true;
-        };
-        if (mainId !== undefined && running(mainId)) return mainId;
-        for (const id of ids) if (running(id)) return id;
-        if (mainId !== undefined) return mainId;
-        return ids.length > 0 ? ids[0] : undefined;
+      function statusTable() {
+        const snapshot = sessionStatus !== undefined && sessionStatus !== null && typeof sessionStatus.getSnapshot === 'function'
+          ? sessionStatus.getSnapshot()
+          : undefined;
+        return snapshot instanceof Map ? snapshot : new Map();
+      }
+
+      function sessionRow(id) {
+        const byId = (sessions.list.getSnapshot() || {}).byId || {};
+        return byId[id];
       }
 
       function isRunning(id) {
-        if (id === undefined) return false;
-        const status = (sessionStatus && sessionStatus.getSnapshot()) || new Map();
-        const entry = status.get(id);
-        return entry !== undefined && entry !== null && entry.running === true;
+        if (id === undefined || id === null) return false;
+        const status = statusTable();
+        if (status.has(id)) {
+          const entry = status.get(id);
+          return entry !== undefined && entry !== null && entry.running === true;
+        }
+        const row = sessionRow(id);
+        return row !== undefined && row !== null && row.running === true;
+      }
+
+      function titleOf(id) {
+        const row = sessionRow(id);
+        if (row === undefined || row === null) return undefined;
+        if (typeof row.displayTitle === 'string' && row.displayTitle !== '') return row.displayTitle;
+        if (typeof row.title === 'string' && row.title !== '') return row.title;
+        return id;
+      }
+
+      /**
+       * The conversation the main view is showing right now.
+       *
+       * `uiSession.adapter.current` is the renderer-facing binding of that
+       * conversation: its `key` is the session id, and it is republished
+       * whenever the user switches conversations.
+       */
+      function currentSessionId() {
+        const adapter = uiSession !== undefined && uiSession !== null ? uiSession.adapter : undefined;
+        if (adapter !== undefined && adapter !== null) {
+          const current = adapter.current;
+          if (current !== undefined && current !== null && typeof current.getSnapshot === 'function') {
+            const snapshot = current.getSnapshot();
+            if (snapshot !== undefined && snapshot !== null && typeof snapshot.key === 'string' && snapshot.key !== '') {
+              return snapshot.key;
+            }
+          }
+        }
+        // Fallback: DSH's own convention for "the session the main view shows".
+        const byId = (sessions.list.getSnapshot() || {}).byId || {};
+        for (const id of Object.keys(byId)) {
+          const row = byId[id];
+          if (row !== undefined && row !== null && row.retainedBy !== undefined && row.retainedBy !== null && (row.retainedBy.mainView || 0) > 0) {
+            return id;
+          }
+        }
+        return undefined;
+      }
+
+      /** Every conversation that is thinking right now, the visible one included. */
+      function runningSessionIds() {
+        const status = statusTable();
+        const byId = (sessions.list.getSnapshot() || {}).byId || {};
+        const ids = new Set();
+        for (const [id, entry] of status) {
+          if (entry !== undefined && entry !== null && entry.running === true) ids.add(id);
+        }
+        for (const id of Object.keys(byId)) {
+          if (ids.has(id)) continue;
+          const row = byId[id];
+          if (row !== undefined && row !== null && row.running === true) ids.add(id);
+        }
+        return ids;
+      }
+
+      function sameOthers(a, b) {
+        if (a.length !== b.length) return false;
+        for (let index = 0; index < a.length; index += 1) {
+          if (a[index].id !== b[index].id) return false;
+          if (a[index].elapsed !== b[index].elapsed) return false;
+          if (a[index].title !== b[index].title) return false;
+        }
+        return true;
+      }
+
+      function sameIds(a, b) {
+        if (a.length !== b.length) return false;
+        for (let index = 0; index < a.length; index += 1) if (a[index] !== b[index]) return false;
+        return true;
       }
 
       function publish() {
-        const target = resolveTarget();
-        const running = isRunning(target);
-        if (running && !wasRunning) {
-          runStartedAt = Date.now();
-          armed = false;
+        const now = Date.now();
+        const runningIds = runningSessionIds();
+
+        // Every conversation keeps its own clock; it starts with that turn.
+        for (const id of runningIds) if (!runStartedAt.has(id)) runStartedAt.set(id, now);
+        for (const id of [...runStartedAt.keys()]) if (!runningIds.has(id)) runStartedAt.delete(id);
+
+        const elapsedOf = (id) => {
+          const started = runStartedAt.get(id);
+          return started === undefined ? 0 : Math.max(0, Math.floor((now - started) / 1000));
+        };
+
+        const visibleId = currentSessionId();
+        const visibleRunning = visibleId !== undefined && runningIds.has(visibleId);
+
+        const others = [];
+        for (const id of runningIds) {
+          if (id === visibleId) continue;
+          others.push({ id, title: titleOf(id), elapsed: elapsedOf(id) });
         }
-        if (!running) {
-          runStartedAt = null;
-          armed = false;
-        }
-        wasRunning = running;
-        const elapsed = running && runStartedAt !== null ? Math.floor((Date.now() - runStartedAt) / 1000) : 0;
+        others.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
         const current = store.getSnapshot();
-        if (current.running !== running || current.elapsed !== elapsed || current.sessionId !== target) {
-          store.set({ ...current, running, elapsed, sessionId: target });
+        const next = {
+          ...current,
+          sessionId: visibleId,
+          title: visibleId === undefined ? undefined : titleOf(visibleId),
+          running: visibleRunning,
+          elapsed: visibleRunning ? elapsedOf(visibleId) : 0,
+          others,
+          stoppingIds: [...stoppingIds],
+        };
+        if (
+          current.sessionId !== next.sessionId ||
+          current.title !== next.title ||
+          current.running !== next.running ||
+          current.elapsed !== next.elapsed ||
+          !sameOthers(current.others, next.others) ||
+          !sameIds(current.stoppingIds, next.stoppingIds)
+        ) {
+          store.set(next);
         }
-        if (running && settings.autoStop && !armed && elapsed >= settings.autoStopSec) {
-          armed = true;
-          stop('auto');
+
+        // The auto-cut watches the conversation on screen: the one being read.
+        if (visibleRunning && settings.autoStop && !autoArmed.has(visibleId) && next.elapsed >= settings.autoStopSec) {
+          autoArmed.add(visibleId);
+          stop('auto', visibleId);
         }
+        for (const id of [...autoArmed]) if (!runningIds.has(id)) autoArmed.delete(id);
       }
 
       function patch(next) {
         store.set({ ...store.getSnapshot(), ...next });
       }
 
-      /** Cancel the running turn, then optionally queue the "direct answer" follow-up. */
-      async function stop(source) {
-        const state = store.getSnapshot();
-        if (state.phase === 'stopping') return;
-        const id = resolveTarget();
+      /** Cancel one specific conversation's turn, then optionally queue the follow-up. */
+      async function stop(source, sessionId) {
+        const id = sessionId !== undefined && sessionId !== null ? sessionId : currentSessionId();
         if (id === undefined) {
           patch({ note: t('noSession'), error: null });
           return;
         }
-        patch({ phase: 'stopping', error: null, note: null });
+        if (stoppingIds.has(id)) return;
+        stoppingIds.add(id);
+        patch({ stoppingIds: [...stoppingIds], error: null, note: null });
         let failure = null;
         try {
           const binding = sessions.binding(id);
@@ -283,11 +403,16 @@ window.__ModuleLoader__.load({
         } catch (error) {
           failure = error;
         }
+        stoppingIds.delete(id);
         if (failure !== null && failure !== undefined) {
-          patch({ phase: 'idle', error: describe(failure) });
+          patch({ stoppingIds: [...stoppingIds], error: describe(failure) });
           return;
         }
-        patch({ phase: 'idle', note: source === 'auto' ? t('stopped') + ' · ' + settings.autoStopSec + 's' : t('stopped') });
+        const label = titleOf(id);
+        patch({
+          stoppingIds: [...stoppingIds],
+          note: source === 'auto' ? t('stopped') + ' · ' + settings.autoStopSec + 's' : t('stopped') + (label === undefined ? '' : ' · ' + label),
+        });
         if (settings.resend) await askDirectAnswer(id);
       }
 
@@ -325,13 +450,27 @@ window.__ModuleLoader__.load({
         patch({ settings });
       }
 
+      /** Follow the main-view binding so the panel switches with the conversation. */
+      function subscribeCurrent(listener) {
+        const adapter = uiSession !== undefined && uiSession !== null ? uiSession.adapter : undefined;
+        const current = adapter !== undefined && adapter !== null ? adapter.current : undefined;
+        if (current === undefined || current === null || typeof current.subscribe !== 'function') return () => {};
+        return current.subscribe(listener);
+      }
+
       function Panel() {
         const state = React.useSyncExternalStore(store.subscribe, store.getSnapshot);
         const [open, setOpen] = React.useState(false);
         const live = state.running;
-        const stopping = state.phase === 'stopping';
+        const otherCount = state.others.length;
+        const stoppingCurrent = state.stoppingIds.includes(state.sessionId);
 
         if (!open) {
+          const pillTitle = live
+            ? t('running') + ' · ' + state.elapsed + 's'
+            : otherCount > 0
+              ? otherCount + ' ' + t('othersBadge')
+              : t('idle');
           return h(
             'div',
             { className: 'stp-root' },
@@ -341,12 +480,13 @@ window.__ModuleLoader__.load({
                 type: 'button',
                 className: 'stp-pill',
                 'data-live': live ? '' : undefined,
-                title: t('title'),
-                'aria-label': t('title'),
+                'data-other': !live && otherCount > 0 ? '' : undefined,
+                title: pillTitle,
+                'aria-label': pillTitle,
                 onClick: () => setOpen(true),
               },
               h('span', { className: 'stp-ico' }),
-              live ? h('span', { className: 'stp-sec' }, String(state.elapsed)) : null,
+              live ? h('span', { className: 'stp-sec' }, String(state.elapsed)) : otherCount > 0 ? h('span', { className: 'stp-sec' }, String(otherCount)) : null,
             ),
           );
         }
@@ -371,18 +511,41 @@ window.__ModuleLoader__.load({
               'div',
               { className: 'stp-stat', 'data-live': live ? '' : undefined },
               h('span', { className: 'stp-dot' }),
-              h('span', null, live ? t('running') + ' · ' + state.elapsed + 's' : t('idle')),
+              h('span', { className: 'stp-name', title: state.title }, state.title !== undefined ? state.title : t('current')),
+              h('span', { className: 'stp-time' }, live ? t('running') + ' · ' + state.elapsed + 's' : t('idle')),
             ),
             h(
               'button',
               {
                 type: 'button',
                 className: 'stp-stop',
-                disabled: !live || stopping,
-                onClick: () => stop('button'),
+                disabled: !live || stoppingCurrent,
+                onClick: () => stop('button', state.sessionId),
               },
-              stopping ? t('stopping') : t('stop'),
+              stoppingCurrent ? t('stopping') : t('stop'),
             ),
+            otherCount > 0 ? h('div', { className: 'stp-sub' }, t('others')) : null,
+            ...state.others.map((entry) => {
+              const busy = state.stoppingIds.includes(entry.id);
+              return h(
+                'div',
+                { className: 'stp-item', key: entry.id },
+                h('span', { className: 'stp-dot', 'data-live': '' }),
+                h('span', { className: 'stp-name', title: entry.title }, entry.title !== undefined ? entry.title : entry.id),
+                h('span', { className: 'stp-time' }, entry.elapsed + 's'),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'stp-mini',
+                    disabled: busy,
+                    title: t('stop'),
+                    onClick: () => stop('button', entry.id),
+                  },
+                  busy ? t('stopping') : t('stopOne'),
+                ),
+              );
+            }),
             h(
               'label',
               { className: 'stp-row' },
@@ -424,6 +587,7 @@ window.__ModuleLoader__.load({
       ctx.effect(() => {
         const offList = sessions.list.subscribe(publish);
         const offStatus = sessionStatus ? sessionStatus.subscribe(publish) : () => {};
+        const offCurrent = subscribeCurrent(publish);
         const offLocale = ctx.locale.subscribe(() => {
           const current = store.getSnapshot();
           store.set({ ...current, tick: current.tick + 1 });
@@ -434,6 +598,7 @@ window.__ModuleLoader__.load({
           clearInterval(ticker);
           if (typeof offList === 'function') offList();
           if (typeof offStatus === 'function') offStatus();
+          if (typeof offCurrent === 'function') offCurrent();
           if (typeof offLocale === 'function') offLocale();
         };
       }, 'stop-thinking: session status');

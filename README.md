@@ -7,8 +7,10 @@ A small client-side DSH plugin. No host changes, no patched build, one file of b
 ```
 ┌─────────────────────────────┐
 │ 停止思考                 ✕  │
-│ ● 正在思考 · 42s            │
+│ ● 当前对话 · 正在思考 · 42s │
 │ [      立即停止      ]      │
+│ 其他正在运行的对话          │
+│   ● 对话B           12s [停]│
 │ ☑ 超时自动掐断 [ 90 ] 秒    │
 │ ☑ 停止后追问「直接回答」    │
 │ 快捷键: Shift + Esc         │
@@ -52,21 +54,23 @@ plugin_manager remove_bundle target: dsh-stop-thinking
 
 ## Usage
 
-The pill sits on the right edge, vertically centred, and is nearly invisible while the session is idle. It becomes a red pulsing dot with the elapsed seconds the moment a turn starts.
+The pill sits on the right edge, vertically centred, and is nearly invisible while the viewed conversation is idle. It becomes a red pulsing dot with that conversation's own elapsed seconds the moment its turn starts, or an amber dot with a count when only background conversations are thinking.
 
 Click it to open the panel:
 
 | Control | Effect |
 |---|---|
 | **立即停止 / Stop now** | `session.cancel()` on the current session. Enabled only while a turn is running. |
-| **超时自动掐断 / Auto-cut** | Stops the turn on its own once it has run this many seconds. Off by default. |
+| **超时自动掐断 / Auto-cut** | Stops the viewed conversation's turn on its own once it has run this many seconds. Off by default. |
 | **停止后追问「直接回答」 / Ask for a direct answer** | After a successful stop, queues `直接回答，不要展开推理过程。` so the next turn is short. On by default. |
 
 Both switches and the threshold persist in `localStorage` under `dsh.stop-thinking.settings`.
 
 ### Which session does it stop?
 
-The session the main view is showing (`retainedBy.mainView > 0`), if it is running. Otherwise the first running session in the sidebar. If nothing is running, the panel says so and does nothing.
+The pill always speaks for **the conversation you are looking at** — the one the main view is showing. When it is running, the pill turns red and shows that conversation's own elapsed seconds; when it is idle, the pill shows a quiet dot (or, when other conversations are thinking in the background, an amber dot with their count).
+
+Open the card to see the current conversation with its own clock, and every **other** conversation that is thinking right now, each with its own elapsed time and its own **Stop** button — so you can stop a background conversation deliberately instead of guessing.
 
 ### The shortcut
 
@@ -91,13 +95,16 @@ apply(ctx)
 The pieces it relies on:
 
 - **`shell.overlay`** — a root-scoped list slot rendered inside the app frame with `pointer-events: none`. Children opt back in, so the plugin can position itself at the right edge without stealing clicks from the transcript.
-- **`uiSession.sessionStatus`** — `Map<sessionId, { running, … }>`; the only signal needed to know whether something is thinking. `sessions.list` supplies the ordering and `retainedBy`, and both are plain external stores, so the panel re-renders through `useSyncExternalStore`.
-- **`sessions.binding(id).session.cancel()`** — the same call the stop button makes, falling back to `ctx.remote.session.cancel({ sessionId })` when no retained binding exists.
+- **`uiSession.adapter.current`** — the renderer-facing binding of the conversation the main view is showing; its `key` is that conversation's id and it is republished when the user switches conversations, so the pill follows the view. Falls back to `retainedBy.mainView` if the adapter is absent.
+- **`uiSession.sessionStatus`** — a `Map<sessionId, { running, … }>`; the signal for whether something is thinking, per conversation. `sessions.list` supplies titles and ordering, and both are plain external stores, so the panel re-renders through `useSyncExternalStore`.
+- **`sessions.binding(id).session.cancel()`** — the same call the stop button makes, falling back to `ctx.remote.session.cancel({ sessionId })` when no retained binding exists. Every stop carries an explicit session id, so it never guesses.
 - **`session.prompt([{ type: 'text', text }], 'queue')`** — the follow-up is queued, not steered, so it never races the abort.
+
+Elapsed time is tracked per conversation in a `Map<sessionId, startedAt>`: each running conversation has its own clock, so the pill no longer shows one shared timer across all of them.
 
 ## Compatibility
 
-Built and tested against DSH `0.2.2-rc.1` on Windows, web platform. The plugin injects six client services (`slots`, `sessions`, `uiSession`, `remote`, `locale`, `shortcuts`); in a profile missing any of them it stays inactive rather than throwing.
+Built and tested against DSH `0.2.2-rc.1` on Windows, web platform. The plugin injects five client services (`slots`, `sessions`, `uiSession`, `remote`, `locale`, `shortcuts`); in a profile missing any of them it stays inactive rather than throwing.
 
 It touches no host-side API, so it does not care which model or provider the profile uses.
 
@@ -105,10 +112,10 @@ It touches no host-side API, so it does not care which model or provider the pro
 
 ```bash
 npm run check   # node --check on both halves
-npm run smoke   # 21 headless assertions against a stub Client context
+npm run smoke   # 29 headless assertions against a stub Client context
 ```
 
-`scripts/smoke.mjs` loads `client.js` under a fake `window.__ModuleLoader__`, applies it to a stub `ctx`, renders both panel branches, and asserts that the stop path calls `cancel()` and then queues the follow-up — no DSH install, no browser.
+`scripts/smoke.mjs` loads `client.js` under a fake `window.__ModuleLoader__`, applies it to a stub `ctx`, renders both panel branches, and asserts that the stop path calls `cancel()` and then queues the follow-up, plus that each conversation keeps its own clock and that a background conversation's stop button cancels exactly that conversation — no DSH install, no browser.
 
 `index.js` is intentionally empty: a pure UI plugin still needs a host half to appear in the loader.
 
@@ -125,9 +132,10 @@ npm run smoke   # 21 headless assertions against a stub Client context
 
 一个纯客户端的 DSH 插件：随时随地掐断正在思考的这一轮。
 
-- **一键中断** —— 页面右侧的胶囊，只在当前会话真的在思考时变红呼吸；`Shift + Esc` 同效。
-- **超时自动掐断** —— 单轮超过设定秒数（默认 90s，可调 10–600s）自动 `cancel()`。
+- **一键中断** —— 页面右侧的胶囊，跟着你正在看的那个对话走：它在思考时变红并显示它自己的秒数，别的对话在后台思考时则显示琥珀色计数；`Shift + Esc` 同效。
+- **超时自动掐断** —— 当前对话的单轮超过设定秒数（默认 90s，可调 10–600s）自动 `cancel()`。
 - **停止后追问** —— 中断成功后排队发送一句「直接回答，不要展开推理过程。」。
+- **多对话可控** —— 展开卡片会列出所有正在思考的对话，每个都有自己的计时和独立的「停」按钮，后台对话也能精准掐断。
 
 安装：
 
