@@ -158,11 +158,19 @@ window.__ModuleLoader__.load({
     }
 
     /** Required Client services: slot space, session control, status, shortcuts, locale. */
-    const inject = ['slots', 'sessions', 'uiSession', 'remote', 'locale', 'shortcuts'];
+    const inject = ['slots', 'sessions', 'uiSession', 'uiSession.sessionStatus', 'remote', 'locale', 'shortcuts'];
 
     function apply(ctx) {
       const sessions = ctx.sessions;
       const uiSession = ctx.uiSession;
+      /**
+       * DSH 0.3.0 split the status table out of the uiSession service into the separate
+       * @deepseek-ai/dsh-client-ui-session-status package, which provides it at the
+       * `uiSession.sessionStatus` path. It is declared in `inject` above, so it is ready
+       * by the time apply() runs; the optional access below only keeps a profile that
+       * lacks that package from taking the whole plugin down.
+       */
+      const sessionStatus = uiSession.sessionStatus;
 
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'stop-thinking: dictionaries');
       const t = ctx.locale.bind(NS);
@@ -207,7 +215,7 @@ window.__ModuleLoader__.load({
             break;
           }
         }
-        const status = uiSession.sessionStatus.getSnapshot() || new Map();
+        const status = (sessionStatus && sessionStatus.getSnapshot()) || new Map();
         const running = (id) => {
           const entry = status.get(id);
           return entry !== undefined && entry !== null && entry.running === true;
@@ -220,7 +228,7 @@ window.__ModuleLoader__.load({
 
       function isRunning(id) {
         if (id === undefined) return false;
-        const status = uiSession.sessionStatus.getSnapshot() || new Map();
+        const status = (sessionStatus && sessionStatus.getSnapshot()) || new Map();
         const entry = status.get(id);
         return entry !== undefined && entry !== null && entry.running === true;
       }
@@ -415,7 +423,7 @@ window.__ModuleLoader__.load({
 
       ctx.effect(() => {
         const offList = sessions.list.subscribe(publish);
-        const offStatus = uiSession.sessionStatus.subscribe(publish);
+        const offStatus = sessionStatus ? sessionStatus.subscribe(publish) : () => {};
         const offLocale = ctx.locale.subscribe(() => {
           const current = store.getSnapshot();
           store.set({ ...current, tick: current.tick + 1 });
