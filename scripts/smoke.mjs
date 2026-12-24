@@ -102,6 +102,8 @@ const { module, state, calls } = boot(false);
 check('exports inject', Array.isArray(module.inject));
 check('exports apply', typeof module.apply === 'function');
 check('injects uiSession', module.inject.includes('uiSession'));
+check('injects uiSession.sessionStatus sub-service', module.inject.includes('uiSession.sessionStatus'));
+check('injects remote.session sub-service', module.inject.includes('remote.session'));
 check('styles injected once', styles.length === 1 && styles[0].dataset.pluginCss === EXPECTED_ID);
 
 check('slot name', state.slot.options.name === 'shell.overlay', state.slot.options.name);

@@ -96,7 +96,7 @@ The pieces it relies on:
 
 - **`shell.overlay`** — a root-scoped list slot rendered inside the app frame with `pointer-events: none`. Children opt back in, so the plugin can position itself at the right edge without stealing clicks from the transcript.
 - **`uiSession.adapter.current`** — the renderer-facing binding of the conversation the main view is showing; its `key` is that conversation's id and it is republished when the user switches conversations, so the pill follows the view. Falls back to `retainedBy.mainView` if the adapter is absent.
-- **`uiSession.sessionStatus`** — a `Map<sessionId, { running, … }>`; the signal for whether something is thinking, per conversation. `sessions.list` supplies titles and ordering, and both are plain external stores, so the panel re-renders through `useSyncExternalStore`.
+- **`uiSession.sessionStatus`** — a `Map<sessionId, { running, … }>`; the signal for whether something is thinking, per conversation. Since DSH `0.2.3-alpha` it is a separate sub-service injected by its dotted name (package `@deepseek-ai/dsh-client-ui-session-status`). `sessions.list` supplies titles and ordering, and both are plain external stores, so the panel re-renders through `useSyncExternalStore`.
 - **`sessions.binding(id).session.cancel()`** — the same call the stop button makes, falling back to `ctx.remote.session.cancel({ sessionId })` when no retained binding exists. Every stop carries an explicit session id, so it never guesses.
 - **`session.prompt([{ type: 'text', text }], 'queue')`** — the follow-up is queued, not steered, so it never races the abort.
 
@@ -104,7 +104,7 @@ Elapsed time is tracked per conversation in a `Map<sessionId, startedAt>`: each 
 
 ## Compatibility
 
-Built and tested against DSH `0.2.2-rc.1` on Windows, web platform. The plugin injects five client services (`slots`, `sessions`, `uiSession`, `remote`, `locale`, `shortcuts`); in a profile missing any of them it stays inactive rather than throwing.
+Built against DSH `0.2.2-rc.1` on Windows, web platform, and updated for the `0.2.3-alpha`/`0.3.0` session-status split (verified on the running `0.3.0-rc.5`): the plugin injects `slots`, `sessions`, `uiSession`, `uiSession.sessionStatus`, `remote`, `remote.session`, `locale`, and `shortcuts`; in a profile missing any of them it stays inactive rather than throwing.
 
 It touches no host-side API, so it does not care which model or provider the profile uses.
 
@@ -112,7 +112,7 @@ It touches no host-side API, so it does not care which model or provider the pro
 
 ```bash
 npm run check   # node --check on both halves
-npm run smoke   # 29 headless assertions against a stub Client context
+npm run smoke   # 31 headless assertions against a stub Client context
 ```
 
 `scripts/smoke.mjs` loads `client.js` under a fake `window.__ModuleLoader__`, applies it to a stub `ctx`, renders both panel branches, and asserts that the stop path calls `cancel()` and then queues the follow-up, plus that each conversation keeps its own clock and that a background conversation's stop button cancels exactly that conversation — no DSH install, no browser.

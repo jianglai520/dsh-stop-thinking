@@ -183,14 +183,18 @@ window.__ModuleLoader__.load({
     }
 
     /** Required Client services: slot space, session control, status, shortcuts, locale. */
-    const inject = ['slots', 'sessions', 'uiSession', 'remote', 'locale', 'shortcuts'];
+    const inject = ['slots', 'sessions', 'uiSession', 'uiSession.sessionStatus', 'remote', 'remote.session', 'locale', 'shortcuts'];
 
     function apply(ctx) {
       const sessions = ctx.sessions;
       const uiSession = ctx.uiSession;
       /**
-       * `sessionStatus` is a plain field of the uiSession service
-       * (`Map<sessionId, { running, … }>`), so it is ready as soon as the service is.
+       * Since DSH 0.2.3-alpha `sessionStatus` is a separate Cordis sub-service
+       * (`uiSession.sessionStatus`, a `Map<sessionId, { running, … }>` provided by
+       * @deepseek-ai/dsh-client-ui-session-status), so it must be declared in the
+       * inject array above; reading it as a plain `uiSession` field throws
+       * `cannot get property "uiSession.sessionStatus" without inject`.
+       * `remote.session` is declared the same way for the stop/prompt fallback path.
        */
       const sessionStatus = uiSession.sessionStatus;
 
