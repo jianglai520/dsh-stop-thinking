@@ -22,6 +22,7 @@ A small client-side DSH plugin. No host changes, no patched build, one file of b
 A turn that runs long is either doing real work or stuck in a reasoning loop. From the outside you cannot tell the difference, and the built-in stop control is a small target you have to aim at. This plugin puts the control where your eyes already are — the right edge of the page — and adds two behaviours that make stopping cheap:
 
 - **One click.** A pill on the right edge, red and pulsing only while the current session is actually thinking. `Shift + Esc` does the same from the keyboard.
+- **Move it anywhere.** Drag the pill — or the open card's title bar — to any spot in the frame. The position is remembered.
 - **Auto-cutoff.** If a single turn passes a threshold you set (default 90s, 10–600s), it stops itself.
 - **Ask for a direct answer.** After stopping, it queues a short follow-up so the next turn answers instead of re-reasoning.
 
@@ -54,7 +55,9 @@ plugin_manager remove_bundle target: dsh-stop-thinking
 
 ## Usage
 
-The pill sits on the right edge, vertically centred, and is nearly invisible while the viewed conversation is idle. It becomes a red pulsing dot with that conversation's own elapsed seconds the moment its turn starts, or an amber dot with a count when only background conversations are thinking.
+The pill starts on the right edge, vertically centred, and is nearly invisible while the viewed conversation is idle. It becomes a red pulsing dot with that conversation's own elapsed seconds the moment its turn starts, or an amber dot with a count when only background conversations are thinking.
+
+**Drag it to move it.** Press the pill and drag it anywhere inside the app frame; a press that moves less than a few pixels is still a click. When the card is open, its title bar is the drag handle (the ✕ button stays a click). The spot is saved in `localStorage` under `dsh.stop-thinking.position` and restored after a reload; it is clamped back inside the frame when the window shrinks or the card is opened near an edge.
 
 Click it to open the panel:
 
@@ -64,7 +67,7 @@ Click it to open the panel:
 | **超时自动掐断 / Auto-cut** | Stops the viewed conversation's turn on its own once it has run this many seconds. Off by default. |
 | **停止后追问「直接回答」 / Ask for a direct answer** | After a successful stop, queues `直接回答，不要展开推理过程。` so the next turn is short. On by default. |
 
-Both switches and the threshold persist in `localStorage` under `dsh.stop-thinking.settings`.
+Both switches and the threshold persist in `localStorage` under `dsh.stop-thinking.settings`; the dragged position lives in `dsh.stop-thinking.position`.
 
 ### Which session does it stop?
 
@@ -112,10 +115,10 @@ It touches no host-side API, so it does not care which model or provider the pro
 
 ```bash
 npm run check   # node --check on both halves
-npm run smoke   # 31 headless assertions against a stub Client context
+npm run smoke   # 50 headless assertions against a stub Client context
 ```
 
-`scripts/smoke.mjs` loads `client.js` under a fake `window.__ModuleLoader__`, applies it to a stub `ctx`, renders both panel branches, and asserts that the stop path calls `cancel()` and then queues the follow-up, plus that each conversation keeps its own clock and that a background conversation's stop button cancels exactly that conversation — no DSH install, no browser.
+`scripts/smoke.mjs` loads `client.js` under a fake `window.__ModuleLoader__`, applies it to a stub `ctx`, renders both panel branches, and asserts that the stop path calls `cancel()` and then queues the follow-up, plus that each conversation keeps its own clock and that a background conversation's stop button cancels exactly that conversation. It also drives the pointer handlers directly: a small jitter is still a click, a drag moves the pill by the pointer delta and is clamped to the frame, the position is persisted and restored, the click after a drag does not open the card, and the ✕ button does not start a drag — no DSH install, no browser.
 
 `index.js` is intentionally empty: a pure UI plugin still needs a host half to appear in the loader.
 
@@ -133,6 +136,7 @@ npm run smoke   # 31 headless assertions against a stub Client context
 一个纯客户端的 DSH 插件：随时随地掐断正在思考的这一轮。
 
 - **一键中断** —— 页面右侧的胶囊，跟着你正在看的那个对话走：它在思考时变红并显示它自己的秒数，别的对话在后台思考时则显示琥珀色计数；`Shift + Esc` 同效。
+- **可以拖动** —— 按住胶囊（或展开卡片的标题栏）拖到页面任意位置，位置会记住；窗口变小时自动收回框内，✕ 按钮仍然只是关闭。
 - **超时自动掐断** —— 当前对话的单轮超过设定秒数（默认 90s，可调 10–600s）自动 `cancel()`。
 - **停止后追问** —— 中断成功后排队发送一句「直接回答，不要展开推理过程。」。
 - **多对话可控** —— 展开卡片会列出所有正在思考的对话，每个都有自己的计时和独立的「停」按钮，后台对话也能精准掐断。

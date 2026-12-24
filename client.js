@@ -8,6 +8,10 @@ window.__ModuleLoader__.load({
     const NS = 'stop-thinking';
     /** localStorage key holding the two behaviour switches. */
     const SETTINGS_KEY = 'dsh.stop-thinking.settings';
+    /** localStorage key holding the dragged position of the overlay, { left, top }. */
+    const POSITION_KEY = 'dsh.stop-thinking.position';
+    /** Pointer travel (px) before a press on a drag handle becomes a drag, not a click. */
+    const DRAG_THRESHOLD = 5;
     /** Sent as the follow-up prompt when "ask for a direct answer" is on. */
     const RESEND_TEXT = '直接回答，不要展开推理过程。';
     /** Fully-qualified id used for the injected stylesheet. */
@@ -35,6 +39,7 @@ window.__ModuleLoader__.load({
       noOthers: '没有其他正在运行的对话',
       stopOne: '停',
       othersBadge: '个对话在思考',
+      dragHint: '拖动胶囊可移动位置',
     };
 
     const en = {
@@ -57,17 +62,20 @@ window.__ModuleLoader__.load({
       noOthers: 'No other conversation is running',
       stopOne: 'Stop',
       othersBadge: 'conversations thinking',
+      dragHint: 'Drag the pill to move it',
     };
 
     const CSS = [
       '.stp-root{position:absolute;right:14px;top:50%;transform:translateY(-50%);z-index:25;',
       'font-family:inherit;font-size:13px;color:inherit;pointer-events:auto;line-height:1.4}',
       '.stp-pill{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;',
-      'width:40px;min-height:40px;padding:7px 0;border-radius:20px;cursor:pointer;color:inherit;',
+      'width:40px;min-height:40px;padding:7px 0;border-radius:20px;cursor:grab;color:inherit;',
+      'touch-action:none;user-select:none;-webkit-user-select:none;',
       'border:.5px solid var(--dsw-alias-border-l3,rgba(128,134,150,.38));',
       'background:var(--dsw-alias-bg-base,Canvas);box-shadow:0 2px 10px rgba(0,0,0,.12);',
       'opacity:.7;transition:opacity .16s ease,transform .16s ease}',
       '.stp-pill:hover{opacity:1;transform:scale(1.05)}',
+      '.stp-pill:active{cursor:grabbing}',
       '.stp-pill:focus-visible{outline:2px solid var(--dsw-alias-state-focus,#4c8dff);outline-offset:2px}',
       '.stp-ico{width:10px;height:10px;border-radius:2.5px;background:currentColor;opacity:.5}',
       '.stp-pill[data-live]{opacity:1;border-color:var(--dsw-alias-state-error,#e5484d)}',
@@ -82,7 +90,9 @@ window.__ModuleLoader__.load({
       '.stp-card{display:flex;flex-direction:column;gap:9px;width:266px;padding:12px;border-radius:14px;',
       'border:.5px solid var(--dsw-alias-border-l3,rgba(128,134,150,.38));',
       'background:var(--dsw-alias-bg-base,Canvas);box-shadow:0 10px 32px rgba(0,0,0,.18)}',
-      '.stp-head{display:flex;align-items:center;justify-content:space-between;gap:8px}',
+      '.stp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;',
+      'cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}',
+      '.stp-head:active{cursor:grabbing}',
       '.stp-title{font-size:13px;font-weight:600}',
       '.stp-x{border:none;background:transparent;color:inherit;opacity:.5;cursor:pointer;',
       'font-size:12px;padding:2px 5px;border-radius:6px;font-family:inherit}',
@@ -168,6 +178,29 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** Saved overlay position, or null when the pill sits at its default right-edge spot. */
+    function loadPosition() {
+      try {
+        const raw = window.localStorage.getItem(POSITION_KEY);
+        if (raw === null) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed === null || typeof parsed !== 'object') return null;
+        if (typeof parsed.left !== 'number' || typeof parsed.top !== 'number') return null;
+        if (!isFinite(parsed.left) || !isFinite(parsed.top)) return null;
+        return { left: Math.max(0, Math.round(parsed.left)), top: Math.max(0, Math.round(parsed.top)) };
+      } catch (error) {
+        return null;
+      }
+    }
+
+    function savePosition(position) {
+      try {
+        window.localStorage.setItem(POSITION_KEY, JSON.stringify(position));
+      } catch (error) {
+        /* A denied localStorage leaves the position session-scoped. */
+      }
+    }
+
     function resolvedTimeZone() {
       try {
         return Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -225,6 +258,8 @@ window.__ModuleLoader__.load({
         note: null,
         error: null,
         settings,
+        /** Dragged position relative to the containing block, or null for the default spot. */
+        position: loadPosition(),
         shortcut: false,
         tick: 0,
       });
@@ -384,6 +419,111 @@ window.__ModuleLoader__.load({
         store.set({ ...store.getSnapshot(), ...next });
       }
 
+      /** Pointer drag in progress (one pointer at a time), or null. */
+      let drag = null;
+      /** Set after a drag so the click that follows pointerup does not open the panel. */
+      let suppressClick = false;
+
+      /** Keep a dragged overlay inside the frame after a resize or a pill/card size change. */
+      function clampCurrentPosition() {
+        const position = store.getSnapshot().position;
+        if (position === null || position === undefined) return;
+        const root = document.querySelector('.stp-root');
+        if (root === null || root === undefined) return;
+        const parent = root.offsetParent || root.parentElement;
+        if (parent === null || parent === undefined) return;
+        const rect = root.getBoundingClientRect();
+        const maxLeft = Math.max(0, parent.clientWidth - rect.width);
+        const maxTop = Math.max(0, parent.clientHeight - rect.height);
+        const next = {
+          left: Math.round(Math.min(maxLeft, Math.max(0, position.left))),
+          top: Math.round(Math.min(maxTop, Math.max(0, position.top))),
+        };
+        if (next.left === position.left && next.top === position.top) return;
+        patch({ position: next });
+        savePosition(next);
+      }
+
+      /**
+       * Press on a `data-stp-drag` handle (the collapsed pill, or the card's title bar)
+       * arms a drag. The pointer is captured on the handle, while the handlers sit on
+       * the root so captured moves still reach them by bubbling.
+       */
+      function onDragStart(event) {
+        if (event.button !== undefined && event.button !== 0) return;
+        const target = event.target;
+        if (target === null || target === undefined || typeof target.closest !== 'function') return;
+        const handle = target.closest('[data-stp-drag]');
+        if (handle === null || handle === undefined) return;
+        // Buttons, fields and labels inside the handle keep their own press behaviour.
+        const control = target.closest('button,input,select,textarea,a,label');
+        if (control !== null && control !== undefined && control !== handle) return;
+        const root = handle.closest('.stp-root');
+        if (root === null || root === undefined) return;
+        const parent = root.offsetParent || root.parentElement;
+        if (parent === null || parent === undefined) return;
+        const rootRect = root.getBoundingClientRect();
+        const parentRect = parent.getBoundingClientRect();
+        drag = {
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          // Where the overlay sits now, in the containing block's coordinate space.
+          originLeft: rootRect.left - parentRect.left - (parent.clientLeft || 0) + (parent.scrollLeft || 0),
+          originTop: rootRect.top - parentRect.top - (parent.clientTop || 0) + (parent.scrollTop || 0),
+          width: rootRect.width,
+          height: rootRect.height,
+          parent,
+          handle,
+          moved: false,
+        };
+        suppressClick = false;
+        if (typeof handle.setPointerCapture === 'function' && event.pointerId !== undefined) {
+          try {
+            handle.setPointerCapture(event.pointerId);
+          } catch (error) {
+            /* Without capture the drag still works while the pointer stays inside. */
+          }
+        }
+      }
+
+      function onDragMove(event) {
+        if (drag === null || event.pointerId !== drag.pointerId) return;
+        const dx = event.clientX - drag.startX;
+        const dy = event.clientY - drag.startY;
+        if (!drag.moved && Math.abs(dx) < DRAG_THRESHOLD && Math.abs(dy) < DRAG_THRESHOLD) return;
+        drag.moved = true;
+        const maxLeft = Math.max(0, drag.parent.clientWidth - drag.width);
+        const maxTop = Math.max(0, drag.parent.clientHeight - drag.height);
+        const next = {
+          left: Math.round(Math.min(maxLeft, Math.max(0, drag.originLeft + dx))),
+          top: Math.round(Math.min(maxTop, Math.max(0, drag.originTop + dy))),
+        };
+        const current = store.getSnapshot().position;
+        if (current !== null && current !== undefined && current.left === next.left && current.top === next.top) return;
+        patch({ position: next });
+      }
+
+      function onDragEnd(event) {
+        if (drag === null || event.pointerId !== drag.pointerId) return;
+        const active = drag;
+        drag = null;
+        if (typeof active.handle.releasePointerCapture === 'function' && event.pointerId !== undefined) {
+          try {
+            active.handle.releasePointerCapture(event.pointerId);
+          } catch (error) {
+            /* Already released by the browser. */
+          }
+        }
+        if (!active.moved) return;
+        savePosition(store.getSnapshot().position);
+        // The browser fires click right after pointerup; swallow exactly that one.
+        suppressClick = true;
+        setTimeout(() => {
+          suppressClick = false;
+        }, 0);
+      }
+
       /** Cancel one specific conversation's turn, then optionally queue the follow-up. */
       async function stop(source, sessionId) {
         const id = sessionId !== undefined && sessionId !== null ? sessionId : currentSessionId();
@@ -468,6 +608,22 @@ window.__ModuleLoader__.load({
         const live = state.running;
         const otherCount = state.others.length;
         const stoppingCurrent = state.stoppingIds.includes(state.sessionId);
+        const position = state.position;
+
+        // A saved spot may fall outside the frame after a resize; pull it back in.
+        React.useEffect(() => {
+          if (position !== null && position !== undefined) clampCurrentPosition();
+        }, [open]);
+
+        const rootProps = {
+          className: 'stp-root',
+          style: position === null || position === undefined
+            ? undefined
+            : { left: position.left + 'px', top: position.top + 'px', right: 'auto', bottom: 'auto', transform: 'none' },
+          onPointerMove: onDragMove,
+          onPointerUp: onDragEnd,
+          onPointerCancel: onDragEnd,
+        };
 
         if (!open) {
           const pillTitle = live
@@ -477,17 +633,25 @@ window.__ModuleLoader__.load({
               : t('idle');
           return h(
             'div',
-            { className: 'stp-root' },
+            rootProps,
             h(
               'button',
               {
                 type: 'button',
                 className: 'stp-pill',
+                'data-stp-drag': '',
                 'data-live': live ? '' : undefined,
                 'data-other': !live && otherCount > 0 ? '' : undefined,
                 title: pillTitle,
                 'aria-label': pillTitle,
-                onClick: () => setOpen(true),
+                onPointerDown: onDragStart,
+                onClick: () => {
+                  if (suppressClick) {
+                    suppressClick = false;
+                    return;
+                  }
+                  setOpen(true);
+                },
               },
               h('span', { className: 'stp-ico' }),
               live ? h('span', { className: 'stp-sec' }, String(state.elapsed)) : otherCount > 0 ? h('span', { className: 'stp-sec' }, String(otherCount)) : null,
@@ -497,13 +661,13 @@ window.__ModuleLoader__.load({
 
         return h(
           'div',
-          { className: 'stp-root' },
+          rootProps,
           h(
             'div',
             { className: 'stp-card', role: 'group', 'aria-label': t('title') },
             h(
               'div',
-              { className: 'stp-head' },
+              { className: 'stp-head', 'data-stp-drag': '', onPointerDown: onDragStart },
               h('span', { className: 'stp-title' }, t('title')),
               h(
                 'button',
@@ -581,6 +745,7 @@ window.__ModuleLoader__.load({
               }),
               h('span', null, t('resend')),
             ),
+            h('div', { className: 'stp-hint' }, t('dragHint')),
             state.shortcut ? h('div', { className: 'stp-hint' }, t('shortcut') + ': Shift + Esc') : null,
             state.note !== null ? h('div', { className: 'stp-note' }, state.note) : null,
             state.error !== null ? h('div', { className: 'stp-err' }, t('failed') + ': ' + state.error) : null,
@@ -597,9 +762,12 @@ window.__ModuleLoader__.load({
           store.set({ ...current, tick: current.tick + 1 });
         });
         const ticker = setInterval(publish, 1000);
+        const onResize = () => clampCurrentPosition();
+        if (typeof window.addEventListener === 'function') window.addEventListener('resize', onResize);
         publish();
         return () => {
           clearInterval(ticker);
+          if (typeof window.removeEventListener === 'function') window.removeEventListener('resize', onResize);
           if (typeof offList === 'function') offList();
           if (typeof offStatus === 'function') offStatus();
           if (typeof offCurrent === 'function') offCurrent();
